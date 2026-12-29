@@ -11,19 +11,21 @@ Also prints the archive's largest top-level members. Stdlib only.
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
+
+from _env import EnvKey, HostOS, child_env, current_os
 
 FAKE_KEY = "sk-or-v1-" + "0" * 64
 
 
-def timed(label: str, fn) -> float:
+def timed(label: str, fn: Callable[[], None]) -> float:
     start = time.perf_counter()
     fn()
     took = time.perf_counter() - start
@@ -41,12 +43,14 @@ def main() -> int:
 
     root = Path(tempfile.mkdtemp(prefix="talos-bench-"))
     bundle = root / "talos"
-    windows = os.name == "nt"
+    windows = current_os() is HostOS.WINDOWS
     hermes = bundle / "bin" / ("hermes.cmd" if windows else "hermes")
     setup = bundle / "bin" / ("talos-setup.cmd" if windows else "talos-setup")
     home = root / "home"
-    env = {k: v for k, v in os.environ.items() if k not in ("OPENROUTER_API_KEY", "PYTHONPATH", "PYTHONHOME")}
-    env.update(HERMES_HOME=str(home), HERMES_NONINTERACTIVE="1")
+    env = child_env(
+        {EnvKey.HERMES_HOME: str(home), EnvKey.HERMES_NONINTERACTIVE: "1"},
+        unset=(EnvKey.OPENROUTER_API_KEY, EnvKey.PYTHONPATH, EnvKey.PYTHONHOME),
+    )
 
     def unpack() -> None:
         # install.sh unpacks with tar; time the same thing.

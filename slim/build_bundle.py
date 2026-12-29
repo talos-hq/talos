@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import platform
 import shutil
 import socket
@@ -26,13 +25,93 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
+from _env import EnvKey, HostOS, child_env, current_os
+
 REPO = Path(__file__).resolve().parent.parent
-TARGETS = ("darwin-x64", "darwin-arm64", "win32-x64", "linux-x64-musl", "linux-x64", "linux-arm64")
+
+
+class Target(Enum):
+    DARWIN_X64 = "darwin-x64"
+    DARWIN_ARM64 = "darwin-arm64"
+    WIN32_X64 = "win32-x64"
+    LINUX_X64_MUSL = "linux-x64-musl"
+    LINUX_X64 = "linux-x64"
+    LINUX_ARM64 = "linux-arm64"
+
+    @property
+    def is_windows(self) -> bool:
+        return self is Target.WIN32_X64
+
+    @property
+    def glibc_floor(self) -> str | None:
+        return GLIBC_FLOOR.get(self)
+
+    @classmethod
+    def from_str(cls, raw: str) -> Target:
+        for member in cls:
+            if member.value == raw:
+                return member
+        raise ValueError(f"unsupported target: {raw!r}")
+
+
+class Arch(Enum):
+    X64 = "x64"
+    ARM64 = "arm64"
+
+    @classmethod
+    def current(cls) -> Arch:
+        raw = platform.machine().lower()
+        mapping = {
+            "x86_64": cls.X64,
+            "amd64": cls.X64,
+            "arm64": cls.ARM64,
+            "aarch64": cls.ARM64,
+        }
+        return mapping[raw]
+
+
+class PackageName(Enum):
+    PYTHON = "python"
+    UV = "uv"
+
+
+@dataclass(frozen=True)
+class ArtifactPin:
+    url: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class BundleManifest:
+    target: Target
+    commit: str
+    version: str
+    extras: tuple[str, ...]
+
+    def to_json(self) -> str:
+        return json.dumps(
+            {
+                "target": self.target.value,
+                "commit": self.commit,
+                "version": self.version,
+                "extras": list(self.extras),
+            },
+            indent=2,
+        )
+
+
+TARGETS = tuple(t.value for t in Target)
 # Oldest glibc a glibc bundle runs on: 2.28 is Debian 10, Ubuntu 20.04, RHEL 8.
 # python-build-standalone itself needs only 2.17. install.sh checks the same floor.
-GLIBC_FLOOR = {"linux-x64": "x86_64-manylinux_2_28", "linux-arm64": "aarch64-manylinux_2_28"}
+GLIBC_FLOOR: dict[Target, str] = {
+    Target.LINUX_X64: "x86_64-manylinux_2_28",
+    Target.LINUX_ARM64: "aarch64-manylinux_2_28",
+}
 # Extras the slim bundle ships. Gateway + Telegram + MCP + free web search.
 # `sms` is just aiohttp, which the gateway API server (/health) needs.
 EXTRAS = ("telegram", "mcp", "ddgs", "sms")
@@ -66,18 +145,17 @@ STDLIB_PRUNE = ("test", "idlelib", "tkinter", "turtledemo", "turtle.py", "ensure
 TK_GLOBS = ("tcl[0-9]*", "tk[0-9]*", "libtcl*", "libtk*", "itcl[0-9]*", "thread[0-9]*", "_tkinter*")
 
 
-def host_target() -> str:
-    sysname = {"darwin": "darwin", "win32": "win32"}.get(sys.platform, "linux")
-    arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}[platform.machine().lower()]
-    t = f"{sysname}-{arch}"
-    if sysname == "linux" and Path("/etc/alpine-release").exists():
-        t += "-musl"
-    return t
+def host_target() -> Target:
+    host_os = current_os()
+    arch = Arch.current()
+    suffix = "-musl" if host_os is HostOS.LINUX and Path("/etc/alpine-release").exists() else ""
+    return Target.from_str(f"{host_os.value}-{arch.value}{suffix}")
 
 
-def pin(package: str, target: str) -> dict:
-    lock = json.loads((REPO / "pm" / "lock.json").read_text())
-    return lock["packages"][package]["artifacts"][target]
+def pin(package: PackageName, target: Target) -> ArtifactPin:
+    lock = json.loads((REPO / "pm" / "lock.json").read_text(encoding="utf-8"))
+    entry = lock["packages"][package.value]["artifacts"][target.value]
+    return ArtifactPin(url=str(entry["url"]), sha256=str(entry["sha256"]))
 
 
 # pm/lock.json pins python-build-standalone's `install_only` builds, which carry full
@@ -98,34 +176,35 @@ STRIPPED_PYTHON_SHA256 = {
 # Windows: python.org's own CPython (the NuGet `python` package, same 3.14.9), whose every
 # binary is Authenticode-signed by the Python Software Foundation. python-build-standalone's
 # Windows build is unsigned, and Smart App Control blocks unsigned interpreters outright.
-NUGET_PYTHON = {
-    "win32-x64": {
-        "url": "https://api.nuget.org/v3-flatcontainer/python/3.14.9/python.3.14.9.nupkg",
-        "sha256": "7cd9d07aec975212344dc6f7e45019378cf6775dd564181e269010a1eddaaec7",
-    },
+NUGET_PYTHON: dict[Target, ArtifactPin] = {
+    Target.WIN32_X64: ArtifactPin(
+        url="https://api.nuget.org/v3-flatcontainer/python/3.14.9/python.3.14.9.nupkg",
+        sha256="7cd9d07aec975212344dc6f7e45019378cf6775dd564181e269010a1eddaaec7",
+    ),
 }
 
 
-def python_pin(target: str) -> dict:
+def python_pin(target: Target) -> ArtifactPin:
     if target in NUGET_PYTHON:
         return NUGET_PYTHON[target]
-    url = pin("python", target)["url"].replace("-install_only.tar.gz", "-install_only_stripped.tar.gz")
+    base_pin = pin(PackageName.PYTHON, target)
+    url = base_pin.url.replace("-install_only.tar.gz", "-install_only_stripped.tar.gz")
     name = url.rsplit("/", 1)[-1]
     if name not in STRIPPED_PYTHON_SHA256:
         raise SystemExit(f"no sha256 for {name}: pm/lock.json moved the python pin; add it to STRIPPED_PYTHON_SHA256")
-    return {"url": url, "sha256": STRIPPED_PYTHON_SHA256[name]}
+    return ArtifactPin(url=url, sha256=STRIPPED_PYTHON_SHA256[name])
 
 
-def fetch(url: str, sha256: str, dest_dir: Path) -> Path:
-    dest = dest_dir / url.rsplit("/", 1)[-1]
+def fetch(artifact: ArtifactPin, dest_dir: Path) -> Path:
+    dest = dest_dir / artifact.url.rsplit("/", 1)[-1]
     if not dest.exists():
-        print(f"fetch {url}", flush=True)
-        with urllib.request.urlopen(url) as r, open(dest, "wb") as f:
+        print(f"fetch {artifact.url}", flush=True)
+        with urllib.request.urlopen(artifact.url) as r, open(dest, "wb") as f:
             shutil.copyfileobj(r, f)
     digest = hashlib.sha256(dest.read_bytes()).hexdigest()
-    if digest != sha256:
+    if digest != artifact.sha256:
         dest.unlink()
-        raise SystemExit(f"sha256 mismatch for {url}: {digest} != {sha256}")
+        raise SystemExit(f"sha256 mismatch for {artifact.url}: {digest} != {artifact.sha256}")
     return dest
 
 
@@ -146,9 +225,9 @@ def find_exe(root: Path, names: tuple[str, ...]) -> Path:
     raise SystemExit(f"no {names} under {root}")
 
 
-def run(cmd: list, **kw) -> subprocess.CompletedProcess:
+def run(cmd: Sequence[object], **kw: object) -> subprocess.CompletedProcess[object]:
     print("+", " ".join(map(str, cmd)), flush=True)
-    return subprocess.run([str(c) for c in cmd], check=True, **kw)
+    return subprocess.run([str(c) for c in cmd], check=True, **kw)  # type: ignore[arg-type]
 
 
 def write_launchers(bundle: Path, windows: bool) -> None:
@@ -255,8 +334,15 @@ def precompile(bundle: Path, python: Path, windows: bool, work: Path) -> None:
     """
     home = work / "warm-home"
     shutil.rmtree(home, ignore_errors=True)
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONDONTWRITEBYTECODE")}
-    env.update(HERMES_HOME=str(home), HERMES_NONINTERACTIVE="1", PYTHONPATH=str(bundle / "app"), TALOS="1")
+    env = child_env(
+        {
+            EnvKey.HERMES_HOME: str(home),
+            EnvKey.HERMES_NONINTERACTIVE: "1",
+            EnvKey.PYTHONPATH: str(bundle / "app"),
+            EnvKey.TALOS: "1",
+        },
+        unset=(EnvKey.PYTHONPATH, EnvKey.PYTHONHOME, EnvKey.PYTHONDONTWRITEBYTECODE),
+    )
     bindir = bundle / "bin"
     hermes = bindir / ("hermes.cmd" if windows else "hermes")
     setup = bindir / ("talos-setup.cmd" if windows else "talos-setup")
@@ -289,7 +375,7 @@ def precompile(bundle: Path, python: Path, windows: bool, work: Path) -> None:
     run([python, "-c", "import cli, run_agent"], env=env, cwd=bundle / "app", stdout=subprocess.DEVNULL)
     shutil.rmtree(home, ignore_errors=True)
 
-    sources = []
+    sources: list[str] = []
     for pyc in bundle.rglob("*.pyc"):
         src = pyc.parent.parent / (pyc.name.split(".", 1)[0] + ".py")
         pyc.unlink()
@@ -304,9 +390,9 @@ def precompile(bundle: Path, python: Path, windows: bool, work: Path) -> None:
     )
 
 
-def stage(target: str, wheels: Path | None, work: Path) -> Path:
+def stage(target: Target, wheels: Path | None, work: Path) -> Path:
     """Assemble work/talos; package() turns it into the archive."""
-    windows = target.startswith("win32")
+    windows = target.is_windows
     bundle = work / "talos"
     if bundle.exists():
         shutil.rmtree(bundle)
@@ -320,26 +406,26 @@ def stage(target: str, wheels: Path | None, work: Path) -> Path:
         # The interpreter lives under tools/; its bundled pip (with unsigned launcher stubs) is not needed.
         nuget = work / "nuget"
         shutil.rmtree(nuget, ignore_errors=True)
-        with zipfile.ZipFile(fetch(py_pin["url"], py_pin["sha256"], downloads)) as z:
+        with zipfile.ZipFile(fetch(py_pin, downloads)) as z:
             z.extractall(nuget)
         shutil.move(nuget / "tools", bundle / "python")
         for p in (bundle / "python" / "Lib" / "site-packages").glob("pip*"):
             shutil.rmtree(p)
     else:
-        unpack(fetch(py_pin["url"], py_pin["sha256"], downloads), bundle)  # -> bundle/python/
+        unpack(fetch(py_pin, downloads), bundle)  # -> bundle/python/
     python = bundle / "python" / ("python.exe" if windows else "bin/python3")
 
     uv_dir = work / "uv"
     if not uv_dir.exists():
-        uv_pin = pin("uv", host_target())
-        unpack(fetch(uv_pin["url"], uv_pin["sha256"], downloads), uv_dir)
+        uv_pin = pin(PackageName.UV, host_target())
+        unpack(fetch(uv_pin, downloads), uv_dir)
     uv = find_exe(uv_dir, ("uv.exe", "uv"))
     if not windows:
         uv.chmod(0o755)
 
-    env = dict(os.environ, UV_NO_CONFIG="1", UV_PYTHON_DOWNLOADS="never")
+    env = child_env({EnvKey.UV_NO_CONFIG: "1", EnvKey.UV_PYTHON_DOWNLOADS: "never"})
     reqs = work / "requirements.txt"
-    export = [
+    export: list[object] = [
         uv,
         "export",
         "--frozen",
@@ -355,7 +441,7 @@ def stage(target: str, wheels: Path | None, work: Path) -> Path:
         export += ["--extra", extra]
     run(export, cwd=REPO, env=env)
 
-    install = [
+    install: list[object] = [
         uv,
         "pip",
         "install",
@@ -367,10 +453,10 @@ def stage(target: str, wheels: Path | None, work: Path) -> Path:
         "-r",
         reqs,
     ]
-    if target in GLIBC_FLOOR:
+    if target.glibc_floor is not None:
         # Otherwise uv picks wheels for the build host's glibc, and a bundle built on a new
         # distro refuses to load on an older one.
-        install += ["--python-platform", GLIBC_FLOOR[target]]
+        install += ["--python-platform", target.glibc_floor]
     if wheels and wheels.is_dir():
         install += ["--find-links", wheels]
     log = work / "install.log"
@@ -381,7 +467,7 @@ def stage(target: str, wheels: Path | None, work: Path) -> Path:
     if proc.returncode:
         # --no-build: a package with no wheel for this target fails here instead of compiling.
         # Fix it by publishing a wheel to hermes-slim/wheels, not by compiling in the bundle.
-        raise SystemExit(f"dependency install failed on {target} (see log above)")
+        raise SystemExit(f"dependency install failed on {target.value} (see log above)")
 
     app = bundle / "app"
     # What a commit would hold (tracked, plus new files not gitignored): a working tree
@@ -419,8 +505,8 @@ def write_unsigned_list(bundle: Path, work: Path) -> None:
     print(f"{len(signed)} binaries signed upstream, {len(unsigned)} to sign: {work / 'unsigned.txt'}", flush=True)
 
 
-def package(target: str, out: Path, work: Path) -> Path:
-    windows = target.startswith("win32")
+def package(target: Target, out: Path, work: Path) -> Path:
+    windows = target.is_windows
     bundle = work / "talos"
     python = bundle / "python" / ("python.exe" if windows else "bin/python3")
     out.mkdir(parents=True, exist_ok=True)
@@ -434,10 +520,9 @@ def package(target: str, out: Path, work: Path) -> Path:
         ).stdout.strip()
         or rev
     )
-    (bundle / "BUNDLE.json").write_text(
-        json.dumps({"target": target, "commit": rev, "version": version, "extras": EXTRAS}, indent=2)
-    )
-    name = f"talos-{rev}-{target}"
+    manifest = BundleManifest(target=target, commit=rev, version=version, extras=EXTRAS)
+    (bundle / "BUNDLE.json").write_text(manifest.to_json())
+    name = f"talos-{rev}-{target.value}"
     if windows:
         archive = out / f"{name}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
@@ -465,7 +550,7 @@ def package(target: str, out: Path, work: Path) -> Path:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--target", default=host_target(), choices=TARGETS)
+    ap.add_argument("--target", default=host_target().value, choices=TARGETS)
     ap.add_argument("--out", type=Path, default=REPO / "dist")
     ap.add_argument("--wheels", type=Path, help="directory of extra wheels (hermes-slim/wheels release assets)")
     ap.add_argument("--work", type=Path, help="scratch directory (default: a temp dir)")
@@ -475,14 +560,15 @@ def main() -> None:
     )
     step.add_argument("--package-only", action="store_true", help="archive an already staged WORK/talos")
     args = ap.parse_args()
-    if args.target != host_target():
-        raise SystemExit(f"bundles build natively: host is {host_target()}, asked for {args.target}")
+    target = Target.from_str(args.target)
+    if target is not host_target():
+        raise SystemExit(f"bundles build natively: host is {host_target().value}, asked for {target.value}")
     work = args.work or Path(tempfile.mkdtemp(prefix="talos-build-"))
     work.mkdir(parents=True, exist_ok=True)
     if not args.package_only:
-        stage(args.target, args.wheels, work.resolve())
+        stage(target, args.wheels, work.resolve())
     if not args.stage_only:
-        package(args.target, args.out.resolve(), work.resolve())
+        package(target, args.out.resolve(), work.resolve())
 
 
 if __name__ == "__main__":

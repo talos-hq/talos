@@ -28,7 +28,7 @@ import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from _env import EnvKey, HostOS, child_env, current_os
 
@@ -494,6 +494,14 @@ def stage(target: Target, wheels: Path | None, work: Path) -> Path:
     return bundle
 
 
+def catalog_entry(rel: PurePath) -> str:
+    """One line of the signing catalog. azure/artifact-signing-action's ArtifactSigning
+    module (Get-CatalogFileList) resolves each line with Resolve-Path, which reads
+    PowerShell wildcards (` [ ] * ?). A backtick escapes them, as
+    [WildcardPattern]::Escape does, so the action receives the literal path."""
+    return "".join(f"`{c}" if c in "`[]*?" else c for c in str(rel))
+
+
 def write_unsigned_list(bundle: Path, work: Path) -> None:
     """Smart App Control runs only signed binaries, wheels' .pyd/.dll included. List what
     the bundle ships unsigned; CI signs exactly these (Authenticode) before package()."""
@@ -501,7 +509,11 @@ def write_unsigned_list(bundle: Path, work: Path) -> None:
     from pe_signatures import scan
 
     signed, unsigned = scan(bundle)
-    (work / "unsigned.txt").write_text("".join(f"{p}\n" for p in unsigned))
+    # The signing action resolves each catalog line against the catalog's own folder.
+    (work / "unsigned.txt").write_text(
+        "".join(f"{catalog_entry(p.relative_to(work))}\n" for p in unsigned),
+        encoding="utf-8",
+    )
     print(f"{len(signed)} binaries signed upstream, {len(unsigned)} to sign: {work / 'unsigned.txt'}", flush=True)
 
 

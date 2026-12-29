@@ -121,6 +121,8 @@ jobs:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
           azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          exclude-environment-credential: ${{ env.HAS_AZURE_CLIENT_SECRET != 'true' }}
+          exclude-azure-cli-credential: false
           endpoint: ${{ secrets.AZURE_SIGN_ENDPOINT || secrets.AZURE_SIGNING_ENDPOINT }}
           signing-account-name: ${{ secrets.AZURE_SIGN_ACCOUNT || secrets.AZURE_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ secrets.AZURE_SIGN_PROFILE || secrets.AZURE_SIGNING_PROFILE }}
@@ -132,7 +134,8 @@ jobs:
         shell: pwsh
         run: |
           $bad = Get-ChildItem -Recurse -File "$env:RUNNER_TEMP/hs-work/talos" -Include *.exe,*.dll,*.pyd |
-            Get-AuthenticodeSignature | Where-Object Status -ne 'Valid'
+            ForEach-Object { Get-AuthenticodeSignature -LiteralPath $_.FullName } |
+            Where-Object Status -ne 'Valid'
           $bad | ForEach-Object { Write-Host "$($_.Status)  $($_.Path)" }
           if ($bad) {
             # Releases must run under Smart App Control; PR builds without the signing secrets only warn.

@@ -8,17 +8,26 @@ from pathlib import Path
 SLIM = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SLIM))
 
-import lint_branding as lb
+import lint_branding as lb  # noqa: E402
 
 
 class LintBrandingTests(unittest.TestCase):
     def test_repo_is_clean(self):
-        r = subprocess.run([sys.executable, str(SLIM / "lint_branding.py")], capture_output=True, text=True, check=False)
+        r = subprocess.run(
+            [sys.executable, str(SLIM / "lint_branding.py")], capture_output=True, text=True, check=False
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_flags_legacy_and_malformed_names(self):
-        for bad in ("install hermes-slim", "HERMES_SLIM=1", "hermes_slim", "Hermes Slim", "Talos-slim",
-                    "Talos Slim", "hermes-talos"):
+        for bad in (
+            "install hermes-slim",
+            "HERMES_SLIM=1",
+            "hermes_slim",
+            "Hermes Slim",
+            "Talos-slim",
+            "Talos Slim",
+            "hermes-talos",
+        ):
             self.assertTrue(lb.check_text("x.py", bad), bad)
 
     def test_allows_repo_slug_and_talos(self):

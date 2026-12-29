@@ -59,9 +59,26 @@ def main() -> int:
         subprocess.run([hermes, "--version"], env=env, check=True, capture_output=True, timeout=300)
 
     def configure() -> None:
-        subprocess.run([setup, "--non-interactive", "--first-name", "Ada", "--last-name", "Lovelace",
-                        "--openrouter-key", FAKE_KEY, "--skip-online-checks", "--api-port", str(args.port),
-                        "--json"], env=env, check=True, capture_output=True, timeout=600)
+        subprocess.run(
+            [
+                setup,
+                "--non-interactive",
+                "--first-name",
+                "Ada",
+                "--last-name",
+                "Lovelace",
+                "--openrouter-key",
+                FAKE_KEY,
+                "--skip-online-checks",
+                "--api-port",
+                str(args.port),
+                "--json",
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+            timeout=600,
+        )
 
     total = timed("unpack", unpack)
     total += timed("hermes --version (cold)", version)

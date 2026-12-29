@@ -19,18 +19,38 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
+      - name: Preflight (token and upstream branch)
+        id: preflight
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::notice::SYNC_TOKEN secret is not configured; skipping upstream sync."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! gh api "repos/${{ github.repository }}/branches/upstream" >/dev/null 2>&1; then
+            echo "::notice::Branch 'upstream' does not exist on ${{ github.repository }}; skipping upstream sync."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: steps.preflight.outputs.ready == 'true'
         with:
           ref: upstream
           fetch-depth: 0
           token: ${{ secrets.SYNC_TOKEN }}
       - name: Fast-forward upstream
+        if: steps.preflight.outputs.ready == 'true'
         run: |
           git remote add nous https://github.com/NousResearch/hermes-agent
           git fetch --quiet nous main
           git merge --ff-only nous/main
           git push origin HEAD:upstream
       - name: Open sync PR
+        if: steps.preflight.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |

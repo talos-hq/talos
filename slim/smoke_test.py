@@ -24,9 +24,23 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-COMPILED = ["cryptography.hazmat.bindings._rust", "pydantic_core", "jiter", "markupsafe", "charset_normalizer",
-            "httptools", "watchfiles", "psutil", "PIL.Image", "pillow_heif", "ruamel.yaml", "websockets",
-            "aiohttp", "telegram", "mcp"]
+COMPILED = [
+    "cryptography.hazmat.bindings._rust",
+    "pydantic_core",
+    "jiter",
+    "markupsafe",
+    "charset_normalizer",
+    "httptools",
+    "watchfiles",
+    "psutil",
+    "PIL.Image",
+    "pillow_heif",
+    "ruamel.yaml",
+    "websockets",
+    "aiohttp",
+    "telegram",
+    "mcp",
+]
 FAKE_KEY = "sk-or-v1-" + "0" * 64
 
 
@@ -57,23 +71,56 @@ def main() -> int:
     env.update(HERMES_HOME=str(home), HERMES_NONINTERACTIVE="1")
 
     step("compiled imports")
-    subprocess.run([py, "-c", f"import importlib; [importlib.import_module(m) for m in {COMPILED!r}]; print('ok')"],
-                   env=env, check=True)
+    subprocess.run(
+        [py, "-c", f"import importlib; [importlib.import_module(m) for m in {COMPILED!r}]; print('ok')"],
+        env=env,
+        check=True,
+    )
 
     step("hermes --version")
     subprocess.run([hermes, "--version"], env=env, check=True, timeout=300)
 
     step("validation rejects bad input")
-    bad = subprocess.run([setup, "--non-interactive", "--first-name", "  ", "--last-name", "X",
-                          "--openrouter-key", FAKE_KEY, "--no-gateway", "--json"],
-                         env=env, capture_output=True, text=True)
+    bad = subprocess.run(
+        [
+            setup,
+            "--non-interactive",
+            "--first-name",
+            "  ",
+            "--last-name",
+            "X",
+            "--openrouter-key",
+            FAKE_KEY,
+            "--no-gateway",
+            "--json",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
     assert bad.returncode == 2 and "first name is required" in bad.stderr, bad
 
     step("non-interactive setup + gateway")
-    proc = subprocess.run([setup, "--non-interactive", "--first-name", "  Ada ", "--last-name", " Love lace",
-                           "--openrouter-key", real_key or FAKE_KEY, "--api-port", str(args.port), "--json",
-                           *([] if real_key else ["--skip-online-checks"])],
-                          env=env, capture_output=True, text=True, timeout=600)
+    proc = subprocess.run(
+        [
+            setup,
+            "--non-interactive",
+            "--first-name",
+            "  Ada ",
+            "--last-name",
+            " Love lace",
+            "--openrouter-key",
+            real_key or FAKE_KEY,
+            "--api-port",
+            str(args.port),
+            "--json",
+            *([] if real_key else ["--skip-online-checks"]),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
     print(proc.stdout, proc.stderr)
     log = home / "logs" / "slim-gateway.log"
     if proc.returncode and log.exists():
@@ -92,16 +139,25 @@ def main() -> int:
 
     step("Nous hidden from provider pickers")
     listed = subprocess.run(
-        [py, "-c", "from hermes_cli.models_catalog_static import listed_canonical_providers as l; "
-                   "print(','.join(getattr(p, 'slug', None) or getattr(p, 'name', None) or str(p) for p in l()))"],
-        env=dict(env, PYTHONPATH=str(bundle / "app"), TALOS="1"), capture_output=True, text=True, check=True).stdout
+        [
+            py,
+            "-c",
+            "from hermes_cli.models_catalog_static import listed_canonical_providers as l; "
+            "print(','.join(getattr(p, 'slug', None) or getattr(p, 'name', None) or str(p) for p in l()))",
+        ],
+        env=dict(env, PYTHONPATH=str(bundle / "app"), TALOS="1"),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     print(listed)
     assert "openrouter" in listed and "nous" not in listed.split(","), listed
 
     if real_key:
         step("live model round-trip")
-        out = subprocess.run([hermes, "-z", "Reply with exactly: PONG"], env=env,
-                             capture_output=True, text=True, timeout=300)
+        out = subprocess.run(
+            [hermes, "-z", "Reply with exactly: PONG"], env=env, capture_output=True, text=True, timeout=300
+        )
         print(out.stdout[-2000:], out.stderr[-2000:])
         assert "PONG" in out.stdout, "model did not answer"
 

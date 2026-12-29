@@ -23,7 +23,7 @@ def has_signature(path: Path) -> bool:
     if data[:2] != b"MZ":
         return False
     pe = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe:pe + 4] != b"PE\0\0":
+    if data[pe : pe + 4] != b"PE\0\0":
         return False
     opt = pe + 24
     magic = struct.unpack_from("<H", data, opt)[0]

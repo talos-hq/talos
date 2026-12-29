@@ -39,8 +39,9 @@ def latest_version() -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="hermes update", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        prog="hermes update", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--check", action="store_true", help="only report whether a newer bundle exists")
     ap.add_argument("--version", help="install this release instead of the latest")
     ap.add_argument("--archive", type=Path, help="install this bundle file (offline)")
@@ -56,8 +57,10 @@ def main(argv=None) -> int:
         print(f"already on {current}")
         return 0
     if os.name == "nt":
-        print("rerun install.ps1 to update this bundle (it keeps your configuration):\n"
-              f"  irm https://raw.githubusercontent.com/{REPO}/main/slim/install.ps1 | iex")
+        print(
+            "rerun install.ps1 to update this bundle (it keeps your configuration):\n"
+            f"  irm https://raw.githubusercontent.com/{REPO}/main/slim/install.ps1 | iex"
+        )
         return 1
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -68,8 +71,9 @@ def main(argv=None) -> int:
             how = ["--archive", str(args.archive.resolve())]
         else:
             # The new release's installer: it knows that release's bundle format.
-            with urllib.request.urlopen(f"https://raw.githubusercontent.com/{REPO}/{target}/slim/install.sh",
-                                        timeout=60) as r:
+            with urllib.request.urlopen(
+                f"https://raw.githubusercontent.com/{REPO}/{target}/slim/install.sh", timeout=60
+            ) as r:
                 script.write_bytes(r.read())
             how = ["--version", target]
         print(f"updating {current} -> {target or args.archive.name}")

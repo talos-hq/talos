@@ -15,12 +15,13 @@ Usage:
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from _env import EnvKey, flag
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SLIM_DIR = REPO_ROOT / "slim"
@@ -75,7 +76,7 @@ def _fp_cmd(subcommand: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    no_cache = os.environ.get("LINT_NO_CACHE") == "1"
+    no_cache = flag(EnvKey.LINT_NO_CACHE)
     fix_mode = False
     soldr_args: list[str] = []
 

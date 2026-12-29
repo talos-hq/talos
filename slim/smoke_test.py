@@ -16,13 +16,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
+
+from _env import EnvKey, HostOS, child_env, current_os, get_env
 
 COMPILED = [
     "cryptography.hazmat.bindings._rust",
@@ -44,6 +46,26 @@ COMPILED = [
 FAKE_KEY = "sk-or-v1-" + "0" * 64
 
 
+@dataclass(frozen=True)
+class SmokeSetupSummary:
+    first_name: str
+    last_name: str
+    gateway_status: str
+
+    @classmethod
+    def parse(cls, line: str) -> SmokeSetupSummary:
+        raw = json.loads(line)
+        if not isinstance(raw, dict):
+            raise AssertionError(f"expected JSON object from talos-setup, got {raw!r}")
+        gw = raw.get("gateway")
+        gw_status = gw.get("status") if isinstance(gw, dict) else None
+        return cls(
+            first_name=str(raw.get("first_name", "")),
+            last_name=str(raw.get("last_name", "")),
+            gateway_status=str(gw_status or ""),
+        )
+
+
 def step(msg: str) -> None:
     print(f"\n=== {msg}", flush=True)
 
@@ -61,14 +83,16 @@ def main() -> int:
         # .tar.zst: GNU tar (with zstd on PATH) and bsdtar both pick the codec from the suffix.
         subprocess.run(["tar", "-xf", args.archive, "-C", root], check=True)
     bundle = root / "talos"
-    windows = os.name == "nt"
+    windows = current_os() is HostOS.WINDOWS
     py = bundle / "python" / ("python.exe" if windows else "bin/python3")
     setup = bundle / "bin" / ("talos-setup.cmd" if windows else "talos-setup")
     hermes = bundle / "bin" / ("hermes.cmd" if windows else "hermes")
     home = root / "home"
-    real_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    env = {k: v for k, v in os.environ.items() if k not in ("OPENROUTER_API_KEY", "PYTHONPATH", "PYTHONHOME")}
-    env.update(HERMES_HOME=str(home), HERMES_NONINTERACTIVE="1")
+    real_key = get_env(EnvKey.OPENROUTER_API_KEY).strip()
+    env = child_env(
+        {EnvKey.HERMES_HOME: str(home), EnvKey.HERMES_NONINTERACTIVE: "1"},
+        unset=(EnvKey.OPENROUTER_API_KEY, EnvKey.PYTHONPATH, EnvKey.PYTHONHOME),
+    )
 
     step("compiled imports")
     subprocess.run(
@@ -126,9 +150,9 @@ def main() -> int:
     if proc.returncode and log.exists():
         print(log.read_text(errors="replace")[-8000:])
     assert proc.returncode == 0, "setup failed"
-    summary = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert summary["first_name"] == "Ada" and summary["last_name"] == "Lovelace", summary
-    assert summary["gateway"]["status"] == "ok", summary
+    summary = SmokeSetupSummary.parse(proc.stdout.strip().splitlines()[-1])
+    assert summary.first_name == "Ada" and summary.last_name == "Lovelace", summary
+    assert summary.gateway_status == "ok", summary
 
     step("config contents")
     cfg = (home / "config.yaml").read_text()
@@ -145,7 +169,7 @@ def main() -> int:
             "from hermes_cli.models_catalog_static import listed_canonical_providers as l; "
             "print(','.join(getattr(p, 'slug', None) or getattr(p, 'name', None) or str(p) for p in l()))",
         ],
-        env=dict(env, PYTHONPATH=str(bundle / "app"), TALOS="1"),
+        env=child_env({EnvKey.PYTHONPATH: str(bundle / "app"), EnvKey.TALOS: "1"}, base=env),
         capture_output=True,
         text=True,
         check=True,

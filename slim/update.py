@@ -15,22 +15,38 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import tempfile
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
+
+from _env import HostOS, current_os
 
 REPO = "talos-hq/talos"
 BUNDLE = Path(__file__).resolve().parent.parent.parent  # <dir>/current: bin/, app/, python/
 
 
+@dataclass(frozen=True)
+class BundleInfo:
+    version: str = "unknown"
+
+    @classmethod
+    def load(cls, path: Path) -> BundleInfo:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cls()
+        if isinstance(raw, dict):
+            version = raw.get("version")
+            if isinstance(version, str) and version:
+                return cls(version=version)
+        return cls()
+
+
 def installed_version() -> str:
-    try:
-        return json.loads((BUNDLE / "BUNDLE.json").read_text()).get("version") or "unknown"
-    except (OSError, ValueError):
-        return "unknown"
+    return BundleInfo.load(BUNDLE / "BUNDLE.json").version
 
 
 def latest_version() -> str:
@@ -38,7 +54,7 @@ def latest_version() -> str:
         return r.geturl().rstrip("/").rsplit("/", 1)[-1]
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="hermes update", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -56,7 +72,7 @@ def main(argv=None) -> int:
     if target and target == current:
         print(f"already on {current}")
         return 0
-    if os.name == "nt":
+    if current_os() is HostOS.WINDOWS:
         print(
             "rerun install.ps1 to update this bundle (it keeps your configuration):\n"
             f"  irm https://raw.githubusercontent.com/{REPO}/main/slim/install.ps1 | iex"

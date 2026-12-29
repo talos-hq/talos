@@ -27,6 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SLIM_DIR = REPO_ROOT / "slim"
 CACHE_FILE = REPO_ROOT / ".cache" / "soldr-lint-fp.json"
 EXCLUDES = ("__pycache__", ".pytest_cache", ".ruff_cache")
+PYRIGHTER_WHEEL = "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl"
 
 
 def _stage_slim(stage_root: Path) -> list[Path]:
@@ -48,6 +49,11 @@ def _stage_slim(stage_root: Path) -> list[Path]:
     extra_paths = json.dumps([str(dst_slim), str(REPO_ROOT)])
     (stage_root / "pyproject.toml").write_text(
         f"{base_pyproject.rstrip()}\nextraPaths = {extra_paths}\n",
+        encoding="utf-8",
+    )
+    (stage_root / "Cargo.toml").write_text(
+        '[workspace]\nmembers = []\n\n[workspace.metadata.soldr.lint]\nsteps = ["python"]\n'
+        'python = { basedpyright = { mode = "off" } }\n',
         encoding="utf-8",
     )
     return rel_files
@@ -122,6 +128,26 @@ def main(argv: list[str] | None = None) -> int:
         rel_files = _stage_slim(stage_root)
         proc = subprocess.run(["soldr", "lint", "python", *soldr_args], cwd=stage_root, check=False)
         lint_rc = proc.returncode
+        if lint_rc == 0 and not fix_mode:
+            pyrighter = subprocess.run(
+                [
+                    "uv",
+                    "tool",
+                    "run",
+                    "--isolated",
+                    "--no-config",
+                    "--from",
+                    PYRIGHTER_WHEEL,
+                    "pyrighter",
+                    "--project",
+                    str(stage_root / "pyproject.toml"),
+                    "--baselinemode",
+                    "discard",
+                ],
+                cwd=stage_root,
+                check=False,
+            )
+            lint_rc = pyrighter.returncode
         if fix_mode:
             _sync_back(stage_root, rel_files)
 

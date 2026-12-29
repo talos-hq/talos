@@ -13,9 +13,16 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 PE_SUFFIXES = {".exe", ".dll", ".pyd"}
+
+
+@dataclass(frozen=True)
+class SignatureScan:
+    signed: tuple[Path, ...]
+    unsigned: tuple[Path, ...]
 
 
 def has_signature(path: Path) -> bool:
@@ -32,12 +39,13 @@ def has_signature(path: Path) -> bool:
     return size > 0
 
 
-def scan(root: Path) -> tuple[list[Path], list[Path]]:
-    signed, unsigned = [], []
+def scan(root: Path) -> SignatureScan:
+    signed: list[Path] = []
+    unsigned: list[Path] = []
     for p in sorted(root.rglob("*")):
         if p.suffix.lower() in PE_SUFFIXES and p.is_file():
             (signed if has_signature(p) else unsigned).append(p)
-    return signed, unsigned
+    return SignatureScan(signed=tuple(signed), unsigned=tuple(unsigned))
 
 
 def main() -> int:
@@ -45,11 +53,11 @@ def main() -> int:
     ap.add_argument("root", type=Path)
     ap.add_argument("--fail-unsigned", action="store_true")
     args = ap.parse_args()
-    signed, unsigned = scan(args.root)
-    for p in unsigned:
+    result = scan(args.root)
+    for p in result.unsigned:
         print(f"unsigned  {p.relative_to(args.root)}")
-    print(f"{len(signed)} signed, {len(unsigned)} unsigned")
-    return 1 if args.fail_unsigned and unsigned else 0
+    print(f"{len(result.signed)} signed, {len(result.unsigned)} unsigned")
+    return 1 if args.fail_unsigned and result.unsigned else 0
 
 
 if __name__ == "__main__":

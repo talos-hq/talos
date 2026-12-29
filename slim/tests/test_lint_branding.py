@@ -5,16 +5,20 @@ import sys
 import unittest
 from pathlib import Path
 
-SLIM = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(SLIM))
+import lint_branding as lb
 
-import lint_branding as lb  # noqa: E402
+SLIM = Path(__file__).resolve().parent.parent
 
 
 class LintBrandingTests(unittest.TestCase):
     def test_repo_is_clean(self):
         r = subprocess.run(
-            [sys.executable, str(SLIM / "lint_branding.py")], capture_output=True, text=True, check=False
+            [sys.executable, str(SLIM / "lint_branding.py")],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

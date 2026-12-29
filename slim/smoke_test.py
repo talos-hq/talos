@@ -121,6 +121,8 @@ def main() -> int:
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert bad.returncode == 2 and "first name is required" in bad.stderr, bad
 
@@ -143,6 +145,8 @@ def main() -> int:
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=600,
     )
     print(proc.stdout, proc.stderr)
@@ -172,6 +176,8 @@ def main() -> int:
         env=child_env({EnvKey.PYTHONPATH: str(bundle / "app"), EnvKey.TALOS: "1"}, base=env),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout
     print(listed)
@@ -180,7 +186,13 @@ def main() -> int:
     if real_key:
         step("live model round-trip")
         out = subprocess.run(
-            [hermes, "-z", "Reply with exactly: PONG"], env=env, capture_output=True, text=True, timeout=300
+            [hermes, "-z", "Reply with exactly: PONG"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
         )
         print(out.stdout[-2000:], out.stderr[-2000:])
         assert "PONG" in out.stdout, "model did not answer"

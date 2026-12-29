@@ -28,12 +28,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TypedDict, cast
 
 from _env import EnvKey, HostOS, child_env, current_os, flag, get_int, get_optional
 
 APP = Path(__file__).resolve().parent.parent
-if str(APP) not in sys.path:
-    sys.path.insert(0, str(APP))
 
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -57,13 +56,62 @@ class HealthState(Enum):
     OK = "ok"
 
 
+class ConfigPathsWire(TypedDict):
+    home: str
+    config: str
+    env: str
+
+
+class SetupErrorWire(TypedDict):
+    ok: bool
+    error: str
+
+
+class GatewayRestartBaseWire(TypedDict):
+    ok: bool
+    home: str
+
+
+class SetupSummaryBaseWire(TypedDict):
+    ok: bool
+    first_name: str
+    last_name: str
+    model: str
+    home: str
+    config: str
+    env: str
+
+
+class HermesModelConfig(TypedDict, total=False):
+    default: str
+    provider: str
+    base_url: str
+    api_mode: str
+    api_key: str
+
+
+class HermesNousConfig(TypedDict, total=False):
+    guest: bool
+
+
+class SlimUserConfig(TypedDict):
+    first_name: str
+    last_name: str
+
+
+class HermesConfig(TypedDict, total=False):
+    model: HermesModelConfig
+    nous: HermesNousConfig
+    slim: SlimUserConfig
+
+
 @dataclass(frozen=True)
 class ConfigPaths:
     home: str
     config: str
     env: str
 
-    def to_dict(self) -> dict[str, str]:
+    def to_wire(self) -> ConfigPathsWire:
         return {"home": self.home, "config": self.config, "env": self.env}
 
 
@@ -74,7 +122,7 @@ class DotEnvValues:
     api_server_port: int | None = None
 
     @classmethod
-    def from_file(cls, path: Path) -> DotEnvValues:
+    def from_file(cls, path: Path) -> DotEnvValues:  # pyrighter: edge
         parsed: dict[str, str] = {}
         if path.exists():
             for line in path.read_text(encoding="utf-8").splitlines():
@@ -91,24 +139,34 @@ class DotEnvValues:
 
 
 @dataclass(frozen=True)
+class HealthExtraItem:
+    key: str
+    value: object
+
+
+@dataclass(frozen=True)
 class HealthStatus:
     status: HealthState
-    extra: tuple[tuple[str, object], ...] = ()
+    extra: tuple[HealthExtraItem, ...] = ()
 
     @classmethod
-    def from_payload(cls, raw: object) -> HealthStatus | None:
+    def from_payload(cls, raw: object) -> HealthStatus | None:  # pyrighter: edge
         if not isinstance(raw, dict):
             return None
         if raw.get("status") != HealthState.OK.value:
             return None
-        extra = tuple((str(k), v) for k, v in raw.items() if k != "status")
+        extra = tuple(HealthExtraItem(key=str(k), value=v) for k, v in raw.items() if k != "status")
         return cls(status=HealthState.OK, extra=extra)
 
-    def to_dict(self) -> dict[str, object]:
+    @classmethod
+    def parse_json(cls, raw: bytes) -> HealthStatus | None:  # pyrighter: edge
+        return cls.from_payload(json.loads(raw))
+
+    def to_json(self) -> str:  # pyrighter: edge
         out: dict[str, object] = {"status": self.status.value}
-        for k, v in self.extra:
-            out[k] = v
-        return out
+        for item in self.extra:
+            out[item.key] = item.value
+        return json.dumps(out)
 
 
 @dataclass(frozen=True)
@@ -117,8 +175,9 @@ class GatewayRestartSummary:
     home: str
     gateway: HealthStatus
 
-    def to_dict(self) -> dict[str, object]:
-        return {"ok": self.ok, "home": self.home, "gateway": self.gateway.to_dict()}
+    def to_json(self) -> str:
+        base: GatewayRestartBaseWire = {"ok": self.ok, "home": self.home}
+        return f'{json.dumps(base)[:-1]}, "gateway": {self.gateway.to_json()}}}'
 
 
 @dataclass(frozen=True)
@@ -130,17 +189,20 @@ class SetupSummary:
     paths: ConfigPaths
     gateway: HealthStatus | None = None
 
-    def to_dict(self) -> dict[str, object]:
-        out: dict[str, object] = {
+    def to_json(self) -> str:
+        base: SetupSummaryBaseWire = {
             "ok": self.ok,
             "first_name": self.first_name,
             "last_name": self.last_name,
             "model": self.model,
-            **self.paths.to_dict(),
+            "home": self.paths.home,
+            "config": self.paths.config,
+            "env": self.paths.env,
         }
+        rendered = json.dumps(base)
         if self.gateway is not None:
-            out["gateway"] = self.gateway.to_dict()
-        return out
+            return f'{rendered[:-1]}, "gateway": {self.gateway.to_json()}}}'
+        return rendered
 
 
 @dataclass(frozen=True)
@@ -148,8 +210,11 @@ class SetupErrorPayload:
     error: str
     ok: bool = False
 
-    def to_dict(self) -> dict[str, object]:
+    def to_wire(self) -> SetupErrorWire:
         return {"ok": self.ok, "error": self.error}
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_wire())
 
 
 # ---------------------------------------------------------------- validation
@@ -193,11 +258,15 @@ def clean_openrouter_key(raw: str) -> str:
     return key
 
 
+def _validate_json_response(raw: bytes) -> None:  # pyrighter: edge
+    json.loads(raw)
+
+
 def check_openrouter_key(key: str) -> None:
     req = urllib.request.Request(f"{OPENROUTER_BASE_URL}/key", headers={"Authorization": f"Bearer {key}"})
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            json.load(r)
+            _validate_json_response(r.read())
     except urllib.error.HTTPError as e:
         raise SetupError(f"OpenRouter rejected the key (HTTP {e.code})") from e
     except OSError as e:
@@ -235,7 +304,7 @@ def ask(
 # ---------------------------------------------------------------- config
 
 
-def write_config(first: str, last: str, key: str, model: str, api_port: int) -> ConfigPaths:
+def write_config(first: str, last: str, key: str, model: str, api_port: int) -> ConfigPaths:  # pyrighter: edge
     """Autofill exactly what Hermes' OpenRouter wizard flow writes, plus gateway API settings."""
     from hermes_cli import config as hc
 
@@ -250,23 +319,21 @@ def write_config(first: str, last: str, key: str, model: str, api_port: int) -> 
     # Nous hidden in processes the launchers don't start (launchd/systemd/task gateway).
     hc.save_env_value(DotEnvKey.TALOS.value, "1")
 
-    cfg = hc.load_config()
+    cfg = cast(HermesConfig, hc.load_config())
     raw_model = cfg.get("model")
-    model_cfg: dict[str, object] = raw_model if isinstance(raw_model, dict) else {}
-    model_cfg.update(
-        default=model,
-        provider="openrouter",
-        base_url=OPENROUTER_BASE_URL,
-        api_mode="chat_completions",
-    )
+    model_cfg: HermesModelConfig = cast(HermesModelConfig, raw_model) if isinstance(raw_model, dict) else {}
+    model_cfg["default"] = model
+    model_cfg["provider"] = "openrouter"
+    model_cfg["base_url"] = OPENROUTER_BASE_URL
+    model_cfg["api_mode"] = "chat_completions"
     model_cfg.pop("api_key", None)
     cfg["model"] = model_cfg
     raw_nous = cfg.get("nous")
-    nous_cfg: dict[str, object] = raw_nous if isinstance(raw_nous, dict) else {}
+    nous_cfg: HermesNousConfig = cast(HermesNousConfig, raw_nous) if isinstance(raw_nous, dict) else {}
     nous_cfg["guest"] = False
     cfg["nous"] = nous_cfg
     cfg["slim"] = {"first_name": first, "last_name": last}
-    hc.save_config(cfg)
+    hc.save_config(dict(cfg))
     return ConfigPaths(
         home=str(hc.get_config_path().parent),
         config=str(hc.get_config_path()),
@@ -291,7 +358,7 @@ def health(port: int, key: str | None = None, timeout: float = 3) -> HealthStatu
     base = f"http://127.0.0.1:{port}"
     try:
         with urllib.request.urlopen(f"{base}/health", timeout=timeout) as r:
-            parsed = HealthStatus.from_payload(json.load(r))
+            parsed = HealthStatus.parse_json(r.read())
         if parsed is None:
             return None
         if key:
@@ -456,9 +523,9 @@ def main(argv: list[str] | None = None) -> int:
             restart_summary = restart_gateway(args)
         except SetupError as e:
             err = SetupErrorPayload(error=str(e))
-            print(json.dumps(err.to_dict()) if args.json else f"error: {e}", file=sys.stderr)
+            print(err.to_json() if args.json else f"error: {e}", file=sys.stderr)
             return 2
-        print(json.dumps(restart_summary.to_dict()) if args.json else f"✓ gateway healthy ({restart_summary.home})")
+        print(restart_summary.to_json() if args.json else f"✓ gateway healthy ({restart_summary.home})")
         return 0
     try:
         if interactive:
@@ -490,10 +557,10 @@ def main(argv: list[str] | None = None) -> int:
         summary = SetupSummary(ok=True, first_name=first, last_name=last, model=model, paths=paths, gateway=gateway)
     except SetupError as e:
         err = SetupErrorPayload(error=str(e))
-        print(json.dumps(err.to_dict()) if args.json else f"error: {e}", file=sys.stderr)
+        print(err.to_json() if args.json else f"error: {e}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(summary.to_dict()))
+        print(summary.to_json())
     else:
         print(f"✓ configured {model} via OpenRouter in {summary.paths.home}")
         if summary.gateway is not None:

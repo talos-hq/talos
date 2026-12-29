@@ -3,13 +3,9 @@
 python -m unittest discover -s slim/tests
 """
 
-import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import setup as s  # noqa: E402
+import setup as s
 
 
 class NameTests(unittest.TestCase):

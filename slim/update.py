@@ -33,7 +33,7 @@ class BundleInfo:
     version: str = "unknown"
 
     @classmethod
-    def load(cls, path: Path) -> BundleInfo:
+    def load(cls, path: Path) -> BundleInfo:  # pyrighter: edge
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

@@ -6,19 +6,19 @@ import ast
 import dataclasses
 import json
 import os
-import sys
 import unittest
 from enum import Enum
 from pathlib import Path
 
-SLIM = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(SLIM))
+import build_bundle
+import ci_plan
+import pe_signatures
+import setup
+import smoke_test
+import update
+from _env import EnvKey, HostOS, child_env, flag, get_env, get_int, parse_bool
 
-import build_bundle  # noqa: E402
-import setup  # noqa: E402
-import smoke_test  # noqa: E402
-import update  # noqa: E402
-from _env import EnvKey, HostOS, child_env, flag, get_env, get_int, parse_bool  # noqa: E402
+SLIM = Path(__file__).resolve().parent.parent
 
 _RAW_ENV_ATTRS = frozenset({"environ", "environb", "getenv", "getenvb", "putenv", "unsetenv"})
 
@@ -127,17 +127,24 @@ class SlimEnvHygieneTests(unittest.TestCase):
         for cls in (
             setup.ConfigPaths,
             setup.DotEnvValues,
+            setup.HealthExtraItem,
             setup.HealthStatus,
             setup.GatewayRestartSummary,
             setup.SetupSummary,
             setup.SetupErrorPayload,
             build_bundle.ArtifactPin,
             build_bundle.BundleManifest,
+            build_bundle.HostKey,
+            ci_plan.SlimBundlePlan,
+            pe_signatures.SignatureScan,
             update.BundleInfo,
             smoke_test.SmokeSetupSummary,
         ):
             self.assertTrue(dataclasses.is_dataclass(cls), cls.__name__)
-            self.assertTrue(cls.__dataclass_params__.frozen, f"{cls.__name__} must be frozen")  # type: ignore[attr-defined]
+            self.assertTrue(
+                cls.__dataclass_params__.frozen,  # pyright: ignore[reportAttributeAccessIssue]
+                f"{cls.__name__} must be frozen",
+            )
 
 
 if __name__ == "__main__":

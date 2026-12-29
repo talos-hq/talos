@@ -123,9 +123,9 @@ jobs:
           azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
           exclude-environment-credential: ${{ env.HAS_AZURE_CLIENT_SECRET != 'true' }}
           exclude-azure-cli-credential: false
-          endpoint: ${{ secrets.AZURE_SIGN_ENDPOINT || secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGN_ACCOUNT || secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_SIGN_PROFILE || secrets.AZURE_SIGNING_PROFILE }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT || secrets.AZURE_SIGN_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT || secrets.AZURE_SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE || secrets.AZURE_SIGN_PROFILE }}
           files-catalog: ${{ runner.temp }}/hs-work/unsigned.txt
           file-digest: SHA256
           timestamp-digest: SHA256

@@ -24,7 +24,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s slim/tests -v
+      - uses: astral-sh/setup-uv@v5
+      - name: Install soldr
+        run: |
+          uv tool install soldr
+          echo "${XDG_BIN_HOME:-$HOME/.local/bin}" >> "$GITHUB_PATH"
+      - name: Lint slim/ (soldr lint python --check)
+        run: ./lint --no-cache
+      - name: Unit tests
+        run: python3 -m unittest discover -s slim/tests -v
 
   bundle:
     needs: unit

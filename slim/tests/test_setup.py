@@ -1,6 +1,6 @@
 """Unit tests for slim/setup.py input validation. Stdlib unittest; no Hermes import needed.
 
-    python -m unittest discover -s slim/tests
+python -m unittest discover -s slim/tests
 """
 
 import sys

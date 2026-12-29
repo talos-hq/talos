@@ -31,13 +31,23 @@ ALLOWED_EVERYWHERE = [
 ALLOWED = [
     ("slim/lint_branding.py", r".", "this lint names the legacy patterns it looks for"),
     ("slim/tests/test_lint_branding.py", r".", "the lint's test feeds it legacy text"),
-    ("plugins/model-providers/nous/__init__.py", r'environ\.get\("HERMES_SLIM"\)',
-     "compat: installs set up before the rename have HERMES_SLIM=1 in ~/.hermes/.env"),
+    (
+        "plugins/model-providers/nous/__init__.py",
+        r'environ\.get\("HERMES_SLIM"\)',
+        "compat: installs set up before the rename have HERMES_SLIM=1 in ~/.hermes/.env",
+    ),
     ("hermes_cli/setup.py", r'environ\.get\("HERMES_SLIM"\)', "compat: legacy HERMES_SLIM env var"),
     ("slim/install.sh", r"HERMES_SLIM_DIR", "compat: legacy install-dir override"),
-    ("slim/install.sh", r"\.hermes-slim|hermes-slim-setup|# hermes-slim|legacy prefix|prefix in talos hermes-slim",
-     "compat: migrate ~/.hermes-slim, its launcher link and PATH line, and old-prefixed release assets"),
-    ("slim/install.ps1", r'"hermes-slim"|hermes-slim-\*|legacy', "compat: migrate %LOCALAPPDATA%\\hermes-slim and old assets"),
+    (
+        "slim/install.sh",
+        r"\.hermes-slim|hermes-slim-setup|# hermes-slim|legacy prefix|prefix in talos hermes-slim",
+        "compat: migrate ~/.hermes-slim, its launcher link and PATH line, and old-prefixed release assets",
+    ),
+    (
+        "slim/install.ps1",
+        r'"hermes-slim"|hermes-slim-\*|legacy',
+        "compat: migrate %LOCALAPPDATA%\\hermes-slim and old assets",
+    ),
 ]
 
 
@@ -74,7 +84,9 @@ def main(argv=None) -> int:
     for p in problems:
         print(p)
     if problems:
-        print(f"\n{len(problems)} branding problem(s); the fork is 'Talos' (see slim/lint_branding.py)", file=sys.stderr)
+        print(
+            f"\n{len(problems)} branding problem(s); the fork is 'Talos' (see slim/lint_branding.py)", file=sys.stderr
+        )
         return 1
     return 0
 

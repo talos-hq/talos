@@ -50,6 +50,11 @@ def _stage_slim(stage_root: Path) -> list[Path]:
         f"{base_pyproject.rstrip()}\nextraPaths = {extra_paths}\n",
         encoding="utf-8",
     )
+    (stage_root / "Cargo.toml").write_text(
+        '[workspace]\nmembers = []\n\n[workspace.metadata.soldr.lint]\nsteps = ["python"]\n'
+        'python = { pyrighter = { version = "0.4.0" } }\n',
+        encoding="utf-8",
+    )
     return rel_files
 
 

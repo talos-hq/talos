@@ -20,10 +20,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ci-plan: slim/ci_plan.py::SlimBundlePlan
   unit:
     runs-on: ubuntu-latest
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@v4
+      - name: Compute typed slim-bundle plan
+        id: plan
+        run: python3 slim/ci_plan.py
       - uses: astral-sh/setup-uv@v5
       - name: Install soldr
         run: |
@@ -32,7 +38,8 @@ jobs:
       - name: Lint slim/ (soldr lint python --check)
         run: ./lint --no-cache
       - name: Unit tests
-        run: python3 -m unittest discover -s slim/tests -v
+        working-directory: slim
+        run: python3 -m unittest discover -s tests -v
 
   bundle:
     needs: unit
@@ -71,7 +78,8 @@ jobs:
       # every win32-x64 PR (talos#4/#6/#8). Build unsigned on PRs, sign only
       # on push/tag/dispatch, and let the verify step below stay a warning
       # until the release path signs.
-      SIGN_WINDOWS: ${{ matrix.target == 'win32-x64' && github.event_name != 'pull_request' }}
+      SIGN_WINDOWS: ${{ matrix.target == 'win32-x64' && fromJSON(needs.unit.outputs.plan).sign_windows }}
+      IS_RELEASE_TAG: ${{ fromJSON(needs.unit.outputs.plan).is_release_tag }}
       HAS_APPLE_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_APP_P12 != '' }}
     steps:
       - name: Alpine prerequisites
@@ -139,7 +147,7 @@ jobs:
           $bad | ForEach-Object { Write-Host "$($_.Status)  $($_.Path)" }
           if ($bad) {
             # Releases must run under Smart App Control; PR builds without the signing secrets only warn.
-            if ($env:GITHUB_REF -like 'refs/tags/v*') { throw "$(@($bad).Count) binaries are not validly signed" }
+            if ($env:IS_RELEASE_TAG -eq 'true') { throw "$(@($bad).Count) binaries are not validly signed" }
             Write-Host "::warning::$(@($bad).Count) binaries unsigned: this bundle will not run under Smart App Control"
           }
       # Developer ID signing + notarization so Gatekeeper runs the bundle without
@@ -169,8 +177,8 @@ jobs:
           retention-days: 3
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: bundle
+    if: ${{ fromJSON(needs.unit.outputs.plan).is_release_tag }}
+    needs: [unit, bundle]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

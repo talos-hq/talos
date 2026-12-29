@@ -20,17 +20,18 @@ import platform
 import shutil
 import socket
 import subprocess
-import sys
 import tarfile
 import tempfile
 import urllib.request
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path, PurePath
+from typing import TypedDict
 
 from _env import EnvKey, HostOS, child_env, current_os
+from pe_signatures import scan
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -52,7 +53,7 @@ class Target(Enum):
         return GLIBC_FLOOR.get(self)
 
     @classmethod
-    def from_str(cls, raw: str) -> Target:
+    def from_str(cls, raw: str) -> Target:  # pyrighter: edge
         for member in cls:
             if member.value == raw:
                 return member
@@ -86,6 +87,13 @@ class ArtifactPin:
     sha256: str
 
 
+class BundleManifestWire(TypedDict):
+    target: str
+    commit: str
+    version: str
+    extras: list[str]
+
+
 @dataclass(frozen=True)
 class BundleManifest:
     target: Target
@@ -93,19 +101,25 @@ class BundleManifest:
     version: str
     extras: tuple[str, ...]
 
-    def to_json(self) -> str:
-        return json.dumps(
-            {
-                "target": self.target.value,
-                "commit": self.commit,
-                "version": self.version,
-                "extras": list(self.extras),
-            },
-            indent=2,
-        )
+    def to_json(self) -> str:  # pyrighter: edge
+        payload: BundleManifestWire = {
+            "target": self.target.value,
+            "commit": self.commit,
+            "version": self.version,
+            "extras": list(self.extras),
+        }
+        return json.dumps(payload, indent=2)
 
 
-TARGETS = tuple(t.value for t in Target)
+def _target_label(target: Target) -> str:  # pyrighter: edge
+    return target.value
+
+
+def _target_choices() -> tuple[str, ...]:  # pyrighter: edge
+    return tuple(t.value for t in Target)
+
+
+TARGETS = _target_choices()
 # Oldest glibc a glibc bundle runs on: 2.28 is Debian 10, Ubuntu 20.04, RHEL 8.
 # python-build-standalone itself needs only 2.17. install.sh checks the same floor.
 GLIBC_FLOOR: dict[Target, str] = {
@@ -145,14 +159,35 @@ STDLIB_PRUNE = ("test", "idlelib", "tkinter", "turtledemo", "turtle.py", "ensure
 TK_GLOBS = ("tcl[0-9]*", "tk[0-9]*", "libtcl*", "libtk*", "itcl[0-9]*", "thread[0-9]*", "_tkinter*")
 
 
+@dataclass(frozen=True)
+class HostKey:
+    os: HostOS
+    arch: Arch
+    musl: bool
+
+
+_HOST_TARGETS: dict[HostKey, Target] = {
+    HostKey(HostOS.DARWIN, Arch.X64, False): Target.DARWIN_X64,
+    HostKey(HostOS.DARWIN, Arch.ARM64, False): Target.DARWIN_ARM64,
+    HostKey(HostOS.WINDOWS, Arch.X64, False): Target.WIN32_X64,
+    HostKey(HostOS.LINUX, Arch.X64, False): Target.LINUX_X64,
+    HostKey(HostOS.LINUX, Arch.ARM64, False): Target.LINUX_ARM64,
+    HostKey(HostOS.LINUX, Arch.X64, True): Target.LINUX_X64_MUSL,
+}
+
+
 def host_target() -> Target:
     host_os = current_os()
     arch = Arch.current()
-    suffix = "-musl" if host_os is HostOS.LINUX and Path("/etc/alpine-release").exists() else ""
-    return Target.from_str(f"{host_os.value}-{arch.value}{suffix}")
+    is_musl = host_os is HostOS.LINUX and Path("/etc/alpine-release").exists()
+    key = HostKey(os=host_os, arch=arch, musl=is_musl)
+    target = _HOST_TARGETS.get(key)
+    if target is None:
+        raise ValueError(f"unsupported host target: {key!r}")
+    return target
 
 
-def pin(package: PackageName, target: Target) -> ArtifactPin:
+def pin(package: PackageName, target: Target) -> ArtifactPin:  # pyrighter: edge
     lock = json.loads((REPO / "pm" / "lock.json").read_text(encoding="utf-8"))
     entry = lock["packages"][package.value]["artifacts"][target.value]
     return ArtifactPin(url=str(entry["url"]), sha256=str(entry["sha256"]))
@@ -225,9 +260,23 @@ def find_exe(root: Path, names: tuple[str, ...]) -> Path:
     raise SystemExit(f"no {names} under {root}")
 
 
-def run(cmd: Sequence[object], **kw: object) -> subprocess.CompletedProcess[object]:
+def run(
+    cmd: Sequence[object],
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    stdout: int | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[bytes]:
     print("+", " ".join(map(str, cmd)), flush=True)
-    return subprocess.run([str(c) for c in cmd], check=True, **kw)  # type: ignore[arg-type]
+    return subprocess.run(
+        [str(c) for c in cmd],
+        check=True,
+        cwd=cwd,
+        env=env,
+        stdout=stdout,
+        timeout=timeout,
+    )
 
 
 def write_launchers(bundle: Path, windows: bool) -> None:
@@ -278,7 +327,12 @@ def write_stamp(app: Path, python: Path) -> None:
     as a git checkout it can move. `external`: a new bundle, not hermes update, replaces it.
     """
     described = subprocess.run(
-        ["git", "describe", "--tags", "--match", "v*", "--long"], cwd=REPO, capture_output=True, text=True
+        ["git", "describe", "--tags", "--match", "v*", "--long"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.strip()
     tag, distance, _ = described.rsplit("-", 2) if described else ("v0.0.0", "0", "")
     run(
@@ -304,7 +358,12 @@ def slim_python(python_root: Path, python: Path) -> None:
     """Drop the stdlib parts a bundle never runs."""
     stdlib = Path(
         subprocess.run(
-            [python, "-c", "import os; print(os.path.dirname(os.__file__))"], capture_output=True, text=True, check=True
+            [python, "-c", "import os; print(os.path.dirname(os.__file__))"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
         ).stdout.strip()
     )
     for name in STDLIB_PRUNE:
@@ -467,7 +526,7 @@ def stage(target: Target, wheels: Path | None, work: Path) -> Path:
     if proc.returncode:
         # --no-build: a package with no wheel for this target fails here instead of compiling.
         # Fix it by publishing a wheel to hermes-slim/wheels, not by compiling in the bundle.
-        raise SystemExit(f"dependency install failed on {target.value} (see log above)")
+        raise SystemExit(f"dependency install failed on {_target_label(target)} (see log above)")
 
     app = bundle / "app"
     # What a commit would hold (tracked, plus new files not gitignored): a working tree
@@ -505,16 +564,16 @@ def catalog_entry(rel: PurePath) -> str:
 def write_unsigned_list(bundle: Path, work: Path) -> None:
     """Smart App Control runs only signed binaries, wheels' .pyd/.dll included. List what
     the bundle ships unsigned; CI signs exactly these (Authenticode) before package()."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from pe_signatures import scan
-
-    signed, unsigned = scan(bundle)
+    result = scan(bundle)
     # The signing action resolves each catalog line against the catalog's own folder.
     (work / "unsigned.txt").write_text(
-        "".join(f"{catalog_entry(p.relative_to(work))}\n" for p in unsigned),
+        "".join(f"{catalog_entry(p.relative_to(work))}\n" for p in result.unsigned),
         encoding="utf-8",
     )
-    print(f"{len(signed)} binaries signed upstream, {len(unsigned)} to sign: {work / 'unsigned.txt'}", flush=True)
+    print(
+        f"{len(result.signed)} binaries signed upstream, {len(result.unsigned)} to sign: {work / 'unsigned.txt'}",
+        flush=True,
+    )
 
 
 def package(target: Target, out: Path, work: Path) -> Path:
@@ -523,18 +582,30 @@ def package(target: Target, out: Path, work: Path) -> Path:
     python = bundle / "python" / ("python.exe" if windows else "bin/python3")
     out.mkdir(parents=True, exist_ok=True)
     rev = (
-        subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
+        subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ).stdout.strip()
         or "dev"
     )
     version = (
         subprocess.run(
-            ["git", "describe", "--tags", "--match", "v*"], cwd=REPO, capture_output=True, text=True
+            ["git", "describe", "--tags", "--match", "v*"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         ).stdout.strip()
         or rev
     )
     manifest = BundleManifest(target=target, commit=rev, version=version, extras=EXTRAS)
     (bundle / "BUNDLE.json").write_text(manifest.to_json())
-    name = f"talos-{rev}-{target.value}"
+    name = f"talos-{rev}-{_target_label(target)}"
     if windows:
         archive = out / f"{name}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:

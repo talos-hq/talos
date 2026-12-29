@@ -7,6 +7,9 @@ requires-python = ">=3.11"
 line-length = 120
 target-version = "py311"
 
-[tool.basedpyright]
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.pyrighter]
 typeCheckingMode = "basic"
 include = ["slim"]

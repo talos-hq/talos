@@ -9,15 +9,11 @@ file's directory via Resolve-Path. Absolute paths get double-prefixed
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
 
-SLIM = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(SLIM))
-
-import build_bundle  # noqa: E402
+import build_bundle
 
 
 class SignCatalogTests(unittest.TestCase):
